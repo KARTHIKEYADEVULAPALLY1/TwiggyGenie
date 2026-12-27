@@ -263,6 +263,94 @@ async def test_eval_token_contract_omitted_null_and_invalid_inputs() -> None:
         missing = await client.post("/api/eval/token", json={"diet": "veg"})
         assert missing.status_code == 422
 
+        # Nested competition spec payload {"profile": {...}} -> 201 and persists fields
+        r_nested = await client.post(
+            "/api/eval/token",
+            json={
+                "profile": {
+                    "diet": "eggetarian",
+                    "allergens": ["peanut"],
+                    "city": "Hyderabad",
+                    "budget": 600,
+                }
+            },
+        )
+        assert r_nested.status_code == 201
+        tok_nested = r_nested.json()["token"]
+        p_nested = await client.get(
+            "/api/profile", headers={"Authorization": f"Bearer {tok_nested}"}
+        )
+        assert p_nested.status_code == 200
+        assert p_nested.json()["diet"] == "eggetarian"
+        assert p_nested.json()["allergens"] == ["peanut"]
+        assert p_nested.json()["city"] == "Hyderabad"
+        assert p_nested.json()["budget"] == 600
+
+        # Nested payload with omitted budget -> SQL NULL (None)
+        r_nested_null = await client.post(
+            "/api/eval/token",
+            json={"profile": {"diet": "veg", "allergens": [], "city": "Chennai"}},
+        )
+        assert r_nested_null.status_code == 201
+        p_nested_null = await client.get(
+            "/api/profile",
+            headers={"Authorization": f"Bearer {r_nested_null.json()['token']}"},
+        )
+        assert p_nested_null.status_code == 200 and p_nested_null.json()["budget"] is None
+
+        # Nested payload with invalid diet -> 422
+        bad_nested_diet = await client.post(
+            "/api/eval/token",
+            json={"profile": {"diet": "vegan", "allergens": [], "city": "Hyderabad"}},
+        )
+        assert bad_nested_diet.status_code == 422
+
+        # Nested payload with budget <= 0 -> 422
+        bad_nested_budget = await client.post(
+            "/api/eval/token",
+            json={"profile": {"diet": "veg", "allergens": [], "city": "Hyderabad", "budget": 0}},
+        )
+        assert bad_nested_budget.status_code == 422
+
+        # Extra unexpected keys rejected on both flat and nested payloads -> 422
+        extra_flat = await client.post(
+            "/api/eval/token",
+            json={"diet": "veg", "allergens": [], "city": "Delhi", "unexpected": True},
+        )
+        assert extra_flat.status_code == 422
+
+        extra_nested_outer = await client.post(
+            "/api/eval/token",
+            json={
+                "profile": {"diet": "veg", "allergens": [], "city": "Delhi"},
+                "unexpected": True,
+            },
+        )
+        assert extra_nested_outer.status_code == 422
+
+        extra_nested_inner = await client.post(
+            "/api/eval/token",
+            json={
+                "profile": {
+                    "diet": "veg",
+                    "allergens": [],
+                    "city": "Delhi",
+                    "unexpected": True,
+                }
+            },
+        )
+        assert extra_nested_inner.status_code == 422
+
+        # Mixed flat + nested payload -> 422
+        mixed = await client.post(
+            "/api/eval/token",
+            json={
+                "diet": "veg",
+                "profile": {"diet": "veg", "allergens": [], "city": "Delhi"},
+            },
+        )
+        assert mixed.status_code == 422
+
 
 async def test_register_login_profile_isolation_and_auth_failures() -> None:
     session = InMemoryUserSession()

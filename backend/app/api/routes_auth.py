@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
     AuthResponse,
+    EvalTokenNestedRequest,
     EvalTokenRequest,
     EvalTokenResponse,
     LoginRequest,
@@ -108,19 +109,20 @@ async def login_user(
     dependencies=[Depends(enforce_rate_limit("eval_token"))],
 )
 async def create_eval_token(
-    payload: EvalTokenRequest,
+    payload: EvalTokenRequest | EvalTokenNestedRequest,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     settings: Annotated[Settings, Depends(get_runtime_settings)],
 ) -> EvalTokenResponse:
     """Mandatory evaluator endpoint: provision a fresh isolated user and return a Bearer token."""
+    profile = payload.profile if isinstance(payload, EvalTokenNestedRequest) else payload
     user = User(
         email=None,
         password_hash=None,
         is_eval_user=True,
-        diet=payload.diet,
-        allergens=payload.allergens,
-        city=payload.city,
-        budget=payload.budget,
+        diet=profile.diet,
+        allergens=profile.allergens,
+        city=profile.city,
+        budget=profile.budget,
     )
     session.add(user)
     await session.commit()

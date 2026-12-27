@@ -110,6 +110,14 @@ class EvalTokenRequest(BaseModel):
         return value
 
 
+class EvalTokenNestedRequest(BaseModel):
+    """Nested competition spec wrapper for ``POST /api/eval/token``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profile: EvalTokenRequest
+
+
 class EvalTokenResponse(BaseModel):
     """Response schema for ``POST /api/eval/token``."""
 
