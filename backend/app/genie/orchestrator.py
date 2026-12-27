@@ -281,6 +281,9 @@ class GenieOrchestrator:
             def _scrub_text(txt: str) -> str:
                 return redact_secrets(txt, extra_secrets=tuple(extra_secrets))
 
+            def _scrub_stream_delta(txt: str) -> str:
+                return _CATALOG_TAG_RE.sub("", _scrub_text(txt))
+
             def _scrub_display_text(txt: str) -> str:
                 return _strip_catalog_tags(_scrub_text(txt))
 
@@ -446,7 +449,7 @@ class GenieOrchestrator:
                                 turn_state=turn_state,
                             ):
                                 if ev.type == "text_delta" and ev.delta:
-                                    safe_delta = _scrub_display_text(ev.delta)
+                                    safe_delta = _scrub_stream_delta(ev.delta)
                                     if safe_delta:
                                         collected_text_parts.append(safe_delta)
                                         yield GenieSSEEvent(

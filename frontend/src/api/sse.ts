@@ -1,6 +1,6 @@
 import { ApiClientError, getApiBaseUrl } from './client';
 import type { CartView, OrderSseSnapshot, OrderSseUpdate } from '../types/api';
-import { redactUiObject } from '../utils/redaction';
+import { redactStreamingChunk, redactUiObject } from '../utils/redaction';
 
 export interface ParsedSseEvent {
   event: string;
@@ -78,7 +78,11 @@ export async function consumeAuthenticatedSse(
     }
     try {
       const parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
-      options.onEvent({ event: eventName, data: redactUiObject(parsed) });
+      const safeData =
+        eventName === 'delta' && typeof parsed.content === 'string'
+          ? { ...parsed, content: redactStreamingChunk(parsed.content) }
+          : redactUiObject(parsed);
+      options.onEvent({ event: eventName, data: safeData });
     } catch {
       // skip malformed SSE payload
     }

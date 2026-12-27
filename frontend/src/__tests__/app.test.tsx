@@ -683,7 +683,9 @@ describe('Twiggy Genie Frontend Phase 8', () => {
           }
           return makeSseStreamResponse([
             'event: session\ndata: {"session_id":"22222222-2222-2222-2222-222222222222"}\n\n',
-            'event: delta\ndata: {"content":"Found <untrusted_catalog_data field=\\"name\\">Paradise  Biryani</untrusted_catalog_data> in Hyderabad."}\n\n',
+            'event: delta\ndata: {"content":"Found <untrusted_catalog_data field=\\"name\\">Paradise  Biryani</untrusted_catalog_data>"}\n\n',
+            'event: delta\ndata: {"content":" in Hyderabad. Would"}\n\n',
+            'event: delta\ndata: {"content":" you like to order?"}\n\n',
             'event: done\ndata: {"session_id":"22222222-2222-2222-2222-222222222222"}\n\n',
           ]);
         }
@@ -729,9 +731,12 @@ describe('Twiggy Genie Frontend Phase 8', () => {
     // Click Retry -> succeeds without duplicating user prompt and strips catalog tags in streamed output
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => {
-      expect(screen.getByText('Found Paradise Biryani in Hyderabad.')).toBeInTheDocument();
+      expect(
+        screen.getByText('Found Paradise Biryani in Hyderabad. Would you like to order?'),
+      ).toBeInTheDocument();
       expect(screen.getByText('Session 22222222')).toBeInTheDocument();
     });
+    expect(document.body.textContent).not.toContain('Wouldyou');
     expect(screen.getAllByText('Open biryani places in Hyderabad')).toHaveLength(1);
     expect(document.body.textContent).not.toContain('untrusted_catalog_data');
   });

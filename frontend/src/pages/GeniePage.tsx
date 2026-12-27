@@ -501,7 +501,7 @@ export function GeniePage() {
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            placeholder="Ask Genie (e.g., show open restaurants in Bengaluru, order D0001)..."
+            placeholder={`Ask Genie (e.g., show open restaurants in ${user?.city ?? 'your city'}, order D0001)...`}
             aria-label="Message Genie"
             className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
           />

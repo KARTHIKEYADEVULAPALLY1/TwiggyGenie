@@ -370,11 +370,63 @@ async def test_pune_paneer_biryani_unavailability_never_fabricates_or_substitute
                 if line.startswith("data: ") and '"content"' in line
             ).lower()
             assert (
-                "no safe dishes matching" in streamed_text
+                "no safe dishes matching that exact request" in streamed_text
                 or "did not add a substitute" in streamed_text
             )
+            assert "matchingthat" not in streamed_text
+            assert "wouldyou" not in streamed_text
             assert len(session.orders) == 0
             cart = (
                 await client.get("/api/cart", headers={"Authorization": f"Bearer {tok}"})
             ).json()
             assert cart["items"] == []
+
+
+async def test_genie_chicken_query_passes_token_and_excludes_unrelated_dishes() -> None:
+    session = InMemoryEvalSession()
+    settings = Settings(
+        DATABASE_URL=None,
+        JWT_SECRET_KEY="adversarial-chicken-query-secret-key-32b",
+        ORDER_SIMULATOR_ENABLED=False,
+        LLM_PROVIDER="offline",
+    )
+    app = create_app(settings)
+
+    async def _override_db() -> AsyncIterator[Any]:
+        yield session
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.state.mcp_session_factory = lambda: session
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            tok = (
+                await client.post(
+                    "/api/eval/token",
+                    json={"diet": "nonveg", "allergens": [], "city": "Hyderabad"},
+                )
+            ).json()["token"]
+
+            res_chat = await client.post(
+                "/api/genie/chat/stream",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"message": "chicken"},
+            )
+            assert res_chat.status_code == 200
+            tool_results = [
+                json.loads(line[6:])
+                for line in res_chat.text.splitlines()
+                if line.startswith("data: ") and '"tool_name": "search_dishes"' in line
+            ]
+            # Verify tool_start passed query="chicken" and city="Hyderabad"
+            tool_start = next(tr for tr in tool_results if tr.get("status") == "running")
+            assert tool_start["arguments"]["query"] == "chicken"
+            assert tool_start["arguments"]["city"] == "Hyderabad"
+            # Verify tool_result contains strictly chicken dishes only
+            tool_done = next(tr for tr in tool_results if tr.get("status") == "succeeded")
+            dishes = tool_done["data"]["dishes"]
+            assert len(dishes) > 0
+            for d in dishes:
+                assert "chicken" in d["name"].lower()
+                assert "idli sambar" not in d["name"].lower()
+                assert "chole bhature" not in d["name"].lower()
