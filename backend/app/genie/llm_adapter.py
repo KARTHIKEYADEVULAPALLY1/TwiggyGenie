@@ -533,7 +533,43 @@ class DeterministicOfflineAdapter:
                         yield ev
                     return
                 if any(k in lower for k in ("order", "add", "get me", "biryani", "for two")):
-                    chosen = dishes[0]
+                    norm_req = _normalize_search_query(user_msg)
+                    requested_specific = next(
+                        (
+                            kw
+                            for kw in (
+                                "mutton biryani",
+                                "prawn curry",
+                                "egg fried rice",
+                                "paneer biryani",
+                                "chicken biryani",
+                            )
+                            if kw in norm_req
+                        ),
+                        None,
+                    )
+                    if requested_specific is not None:
+                        req_tokens = requested_specific.split()
+                        exact_matches = [
+                            d
+                            for d in dishes
+                            if all(tok in str(d.get("name", "")).lower() for tok in req_tokens)
+                        ]
+                        if not exact_matches:
+                            alt_txt = ", ".join(
+                                f"{d['id']} {d['name']} (₹{d['price']})" for d in dishes[:3]
+                            )
+                            msg = (
+                                f"I could not find any safe '{requested_specific}' matching your "
+                                f"city and dietary constraints, so I did not add a substitute to "
+                                f"your cart. Available related options include: {alt_txt}."
+                            )
+                            async for ev in _yield_chunked_text(msg):
+                                yield ev
+                            return
+                        chosen = exact_matches[0]
+                    else:
+                        chosen = dishes[0]
                     qty = _extract_quantity(user_msg)
                     yield LLMStreamEvent(
                         type="tool_calls",

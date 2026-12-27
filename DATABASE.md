@@ -1,7 +1,7 @@
 # Database Design — Twiggy Genie
 
 **Sources of Truth:** [PRD.md](file:///c:/Users/karth/Documents/TwiggyGenie/PRD.md), [ARCHITECTURE.md](file:///c:/Users/karth/Documents/TwiggyGenie/ARCHITECTURE.md), [DATASET_INSPECTION_REPORT.md](file:///c:/Users/karth/Documents/TwiggyGenie/docs/DATASET_INSPECTION_REPORT.md).  
-**Status:** Database Schema Specification (No application code implemented yet).
+**Status:** Implemented Database Schema (Alembic migrations `0001`–`0004`; PostgreSQL 16 target).
 
 ---
 

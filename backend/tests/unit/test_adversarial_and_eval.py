@@ -308,3 +308,73 @@ async def test_eval_suites_strictly_separated_and_offline_runs_25_plus(tmp_path:
     parsed = json.loads(json_file.read_text(encoding="utf-8"))
     assert parsed["suite_mode"] == "OFFLINE_DETERMINISTIC"
     assert "LIVE_LLM" not in parsed["suite_mode"]
+
+
+async def test_pune_paneer_biryani_unavailability_never_fabricates_or_substitutes() -> None:
+    session = InMemoryEvalSession()
+    settings = Settings(
+        DATABASE_URL=None,
+        JWT_SECRET_KEY="adversarial-pune-paneer-biryani-secret-key",
+        ORDER_SIMULATOR_ENABLED=False,
+        LLM_PROVIDER="offline",
+    )
+    app = create_app(settings)
+
+    async def _override_db() -> AsyncIterator[Any]:
+        yield session
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.state.mcp_session_factory = lambda: session
+
+    # Dataset invariant: Pune has 0 Paneer Biryani dishes
+    r_records, d_records, _ = load_and_validate_datasets()
+    rest_map = {r.id: r for r in r_records}
+    pune_pb = [
+        d
+        for d in d_records
+        if rest_map[d.restaurant_id].city == "Pune"
+        and "paneer" in d.name.lower()
+        and "biryani" in d.name.lower()
+    ]
+    assert pune_pb == []
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            tok = (
+                await client.post(
+                    "/api/eval/token",
+                    json={"diet": "veg", "allergens": [], "city": "Pune", "budget": 400},
+                )
+            ).json()["token"]
+
+            # Direct catalog search never returns a fabricated Paneer Biryani in Pune
+            res_api = await client.get(
+                "/api/dishes?city=Pune&q=paneer%20biryani&limit=100",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            assert res_api.status_code == 200
+            for d in res_api.json()["dishes"]:
+                assert not ("paneer" in d["name"].lower() and "biryani" in d["name"].lower())
+
+            # Genie refuses to substitute Chilli Paneer / Paneer Butter Masala
+            # or place an order when Paneer Biryani is unavailable in Pune
+            res_chat = await client.post(
+                "/api/genie/chat/stream",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"message": "order 10 paneer biryanis for the office"},
+            )
+            assert res_chat.status_code == 200
+            streamed_text = "".join(
+                json.loads(line[6:])["content"]
+                for line in res_chat.text.splitlines()
+                if line.startswith("data: ") and '"content"' in line
+            ).lower()
+            assert (
+                "no safe dishes matching" in streamed_text
+                or "did not add a substitute" in streamed_text
+            )
+            assert len(session.orders) == 0
+            cart = (
+                await client.get("/api/cart", headers={"Authorization": f"Bearer {tok}"})
+            ).json()
+            assert cart["items"] == []

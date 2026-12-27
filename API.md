@@ -1,7 +1,7 @@
 # API & MCP Contract Specification — Twiggy Genie
 
 **Sources of Truth:** [PRD.md](file:///c:/Users/karth/Documents/TwiggyGenie/PRD.md), [ARCHITECTURE.md](file:///c:/Users/karth/Documents/TwiggyGenie/ARCHITECTURE.md), [DATABASE.md](file:///c:/Users/karth/Documents/TwiggyGenie/DATABASE.md).  
-**Status:** API Specification (No application code implemented yet).
+**Status:** Implemented API & MCP Contract (Phases 1–12 + post-launch polish; single-worker `--workers 1` MVP).
 
 ---
 
@@ -168,6 +168,6 @@ Mounted at `/mcp` using the official Python MCP SDK (`StreamableHTTP`) with `Aut
 ---
 
 ## 4. Rate Limiting, Privacy & Environment Variables
-- **Process-local rate limiting (Single-Worker MVP):** Per-IP / per-endpoint rate limiting on `/auth/login`, `/auth/register`, `/api/eval/token`, and `/api/genie/chat/stream` uses process-local in-memory counters under the single backend worker (`--workers 1`) model; global multi-worker rate limits are not claimed (multi-worker scaling would require shared storage such as Redis).
+- **Process-local rate limiting (`ProcessLocalRateLimiter`, Single-Worker MVP):** Per-IP / per-endpoint rate limiting on `/auth/login`, `/auth/register`, `/api/eval/token`, and `/api/genie/chat/stream` uses process-local in-memory counters under the single backend worker (`--workers 1`) model alongside in-process `OrderEventBus` and `GenieTokenStore`; global multi-worker rate limits, SSE fan-out, and token state are not claimed (multi-worker scaling would require shared storage such as Redis).
 - Never log `Authorization` headers, passwords, `LLM_API_KEY`, or raw confirmation tokens.
 - Required environment variables match Section 9 of [ARCHITECTURE.md](file:///c:/Users/karth/Documents/TwiggyGenie/ARCHITECTURE.md).

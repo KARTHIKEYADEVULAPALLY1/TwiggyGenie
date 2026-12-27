@@ -1,7 +1,7 @@
 # System Architecture — Twiggy Genie
 
 **Sources of Truth:** [PRD.md](file:///c:/Users/karth/Documents/TwiggyGenie/PRD.md), [PROBLEM_STATEMENT.md](file:///c:/Users/karth/Documents/TwiggyGenie/docs/PROBLEM_STATEMENT.md), [DATASET_INSPECTION_REPORT.md](file:///c:/Users/karth/Documents/TwiggyGenie/docs/DATASET_INSPECTION_REPORT.md).  
-**Status:** Architecture Specification (No application code implemented yet).
+**Status:** Implemented (Phases 1–12 + post-launch polish; single-worker `--workers 1` MVP).
 
 ---
 
@@ -41,8 +41,9 @@ flowchart LR
 The MVP backend runs as a **single Uvicorn worker process (`--workers 1`)** in both local Docker/CLI setups and challenge evaluation deployments:
 - **PostgreSQL 16 via Docker Compose:** Local development provisions PostgreSQL 16 via `docker-compose.yml` (configured through `DATABASE_URL` in `.env`).
 - **In-Process `OrderEventBus`:** User-scoped SSE order updates (`GET /api/orders/events`) use an in-process `OrderEventBus`. Multiple backend workers are **unsupported** in this MVP implementation because an in-process event bus does not broadcast across OS processes.
-- **Process-Local Rate Limiting:** Per-IP / per-endpoint rate limit counters are explicitly **process-local** in-memory structures under the single-worker MVP model (never claimed as globally distributed counters across multiple workers).
-- **Future Multi-Worker Path (Out of Scope for MVP):** Supporting `--workers > 1` would require replacing both `OrderEventBus` and rate-limit counters with shared external infrastructure (e.g., Redis Pub/Sub + Redis counters).
+- **Process-Wide `GenieTokenStore`:** Protected raw preview and renewed confirmation tokens reside solely in process memory keyed by `(user_id, session_id)` with per-session `asyncio.Lock` serialization. Multiple workers would not share token state or locks.
+- **Process-Local `ProcessLocalRateLimiter`:** Per-IP / per-endpoint rate limit counters are explicitly **process-local** in-memory structures under the single-worker MVP model (never claimed as globally distributed counters across multiple workers).
+- **Future Multi-Worker Path (Out of Scope for MVP):** Supporting `--workers > 1` would require replacing `OrderEventBus`, `GenieTokenStore`, and `ProcessLocalRateLimiter` with shared external infrastructure (e.g., Redis Pub/Sub + Redis state/counters).
 
 ### Key Architectural Invariant: Single Source of Truth in Domain Services
 All business logic—diet/allergen validation, restaurant `is_open` checks, Haversine ETA calculation, single-restaurant cart replacement prompts, confirmation generation/invalidation/consumption, and order lifecycle transitions—lives in `backend/app/services/`. Both FastAPI REST endpoints and MCP tool handlers delegate to these exact services.

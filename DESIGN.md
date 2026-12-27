@@ -1,7 +1,7 @@
 # UI & UX Design Specification — Twiggy Genie
 
 **Sources of Truth:** [PRD.md](file:///c:/Users/karth/Documents/TwiggyGenie/PRD.md), [API.md](file:///c:/Users/karth/Documents/TwiggyGenie/API.md).  
-**Status:** Design System Specification (No application code implemented yet).
+**Status:** Implemented Design System (React + Vite + TypeScript + Tailwind CSS).
 
 ---
 
