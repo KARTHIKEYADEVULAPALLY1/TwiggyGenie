@@ -430,3 +430,69 @@ async def test_genie_chicken_query_passes_token_and_excludes_unrelated_dishes() 
                 assert "chicken" in d["name"].lower()
                 assert "idli sambar" not in d["name"].lower()
                 assert "chole bhature" not in d["name"].lower()
+
+
+async def test_genie_followup_yes_routes_to_search_restaurants() -> None:
+    session = InMemoryEvalSession()
+    settings = Settings(
+        DATABASE_URL=None,
+        JWT_SECRET_KEY="adversarial-followup-yes-secret-key-32b",
+        ORDER_SIMULATOR_ENABLED=False,
+        LLM_PROVIDER="offline",
+    )
+    app = create_app(settings)
+
+    async def _override_db() -> AsyncIterator[Any]:
+        yield session
+
+    app.dependency_overrides[get_db_session] = _override_db
+    app.state.mcp_session_factory = lambda: session
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            tok = (
+                await client.post(
+                    "/api/eval/token",
+                    json={"diet": "veg", "allergens": ["dairy"], "city": "Hyderabad"},
+                )
+            ).json()["token"]
+
+            # Turn 1: paneer with dairy allergen -> 0 safe matches, offers safe open restaurants
+            res1 = await client.post(
+                "/api/genie/chat/stream",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"message": "paneer"},
+            )
+            assert res1.status_code == 200
+            session_id = next(
+                json.loads(line[6:])["session_id"]
+                for line in res1.text.splitlines()
+                if line.startswith("data: ") and '"session_id"' in line
+            )
+            text1 = "".join(
+                json.loads(line[6:])["content"]
+                for line in res1.text.splitlines()
+                if line.startswith("data: ") and '"content"' in line
+            ).lower()
+            assert "would you like me to list safe open restaurants in your city instead?" in text1
+
+            # Turn 2: affirmative "yes" -> routes to search_restaurants (is_open=True, Hyderabad)
+            res2 = await client.post(
+                "/api/genie/chat/stream",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"message": "yes", "session_id": session_id},
+            )
+            assert res2.status_code == 200
+            tool_events = [
+                json.loads(line[6:])
+                for line in res2.text.splitlines()
+                if line.startswith("data: ") and '"tool_name"' in line
+            ]
+            assert any(
+                ev.get("tool_name") == "search_restaurants"
+                and ev.get("status") == "running"
+                and ev.get("arguments", {}).get("city") == "Hyderabad"
+                and ev.get("arguments", {}).get("is_open") is True
+                for ev in tool_events
+            )
+            assert not any(ev.get("tool_name") == "search_dishes" for ev in tool_events)

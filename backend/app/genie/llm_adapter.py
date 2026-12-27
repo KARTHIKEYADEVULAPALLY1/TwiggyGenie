@@ -690,6 +690,30 @@ class DeterministicOfflineAdapter:
             )
             return
 
+        last_assistant_msg = next(
+            (str(m.get("content", "")) for m in reversed(messages) if m.get("role") == "assistant"),
+            "",
+        )
+        if (
+            is_explicit_affirmative(user_msg)
+            and "list safe open restaurants in your city instead?" in last_assistant_msg.lower()
+        ):
+            yield LLMStreamEvent(
+                type="tool_calls",
+                tool_calls=[
+                    LLMToolCall(
+                        id="call_search_rest_followup",
+                        name="search_restaurants",
+                        arguments={
+                            "city": turn_state.user_profile.get("city"),
+                            "is_open": True,
+                            "limit": 10,
+                        },
+                    )
+                ],
+            )
+            return
+
         if any(
             k in lower
             for k in ("my profile", "my preferences", "what do you remember", "saved preferences")
