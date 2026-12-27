@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
@@ -34,6 +35,8 @@ from app.genie.token_store import GenieTokenStore
 
 logger = logging.getLogger(__name__)
 
+_CATALOG_TAG_RE = re.compile(r"</?untrusted_catalog_data[^>]*>", re.IGNORECASE)
+
 _CART_MUTATING_TOOLS: frozenset[str] = frozenset(
     {
         "add_to_cart",
@@ -43,6 +46,12 @@ _CART_MUTATING_TOOLS: frozenset[str] = frozenset(
         "place_order",
     }
 )
+
+
+def _strip_catalog_tags(text: str) -> str:
+    if not text:
+        return text
+    return re.sub(r"\s{2,}", " ", _CATALOG_TAG_RE.sub("", text)).strip()
 
 
 @dataclass(frozen=True)
@@ -251,7 +260,6 @@ class GenieOrchestrator:
         async with self.token_store.acquire_session_lock(user.id, sid):
             extra_secrets.update(self.token_store.known_secrets(user.id, sid))
 
-            # Load recent persisted messages (already redacted) for multi-turn memory.
             prior_msgs = list(
                 (
                     await db_session.execute(
@@ -273,9 +281,11 @@ class GenieOrchestrator:
             def _scrub_text(txt: str) -> str:
                 return redact_secrets(txt, extra_secrets=tuple(extra_secrets))
 
+            def _scrub_display_text(txt: str) -> str:
+                return _strip_catalog_tags(_scrub_text(txt))
+
             yield GenieSSEEvent(event="session", data={"session_id": str(sid)})
 
-            # Open authenticated Streamable HTTP client against /mcp (no direct service shortcuts).
             async with httpx2.AsyncClient(
                 transport=httpx2.ASGITransport(app=self.fastapi_app),
                 base_url="http://genie-internal",
@@ -297,7 +307,6 @@ class GenieOrchestrator:
                             for t in tool_list_res.tools
                         ]
 
-                        # Always retrieve persisted preferences & current cart via MCP tools.
                         ok_p, user_profile = _parse_mcp_call_result(
                             await mcp.call_tool("get_profile", {})
                         )
@@ -315,7 +324,6 @@ class GenieOrchestrator:
                         if not ok_c:
                             current_cart = {"items": [], "total_amount": 0}
 
-                        # Advance confirmation UX flags ONLY on separate affirmative turns.
                         prior_had_unplaced_preview = any(
                             any(
                                 t.get("tool_name") == "preview_order"
@@ -363,7 +371,6 @@ class GenieOrchestrator:
                         tok_state = self.token_store.get_state(user.id, sid, now=current_now)
                         pending_prof = self.token_store.get_pending_profile_update(user.id, sid)
                         if pending_prof and not is_explicit_affirmative(user_message):
-                            # Clear stale pending profile change on any non-confirming turn.
                             self.token_store.clear_pending_profile_update(user.id, sid)
                             pending_prof = None
                         turn_state = TurnExecutionState(
@@ -407,7 +414,6 @@ class GenieOrchestrator:
                             user_message
                         )
 
-                        # Emit high_value confirmation event cleanly when first asking separately.
                         if (
                             tok_state is not None
                             and tok_state.has_active_preview(current_now)
@@ -440,12 +446,13 @@ class GenieOrchestrator:
                                 turn_state=turn_state,
                             ):
                                 if ev.type == "text_delta" and ev.delta:
-                                    safe_delta = _scrub_text(ev.delta)
-                                    collected_text_parts.append(safe_delta)
-                                    yield GenieSSEEvent(
-                                        event="delta",
-                                        data={"content": safe_delta},
-                                    )
+                                    safe_delta = _scrub_display_text(ev.delta)
+                                    if safe_delta:
+                                        collected_text_parts.append(safe_delta)
+                                        yield GenieSSEEvent(
+                                            event="delta",
+                                            data={"content": safe_delta},
+                                        )
                                 elif ev.type == "tool_calls":
                                     step_calls.extend(ev.tool_calls)
 
@@ -464,7 +471,6 @@ class GenieOrchestrator:
                                     },
                                 )
 
-                                # Guardrail 1: Strict profile-update guard against prompt injections
                                 if tool_name == "update_profile":
                                     confirmed_pending = (
                                         self.token_store.get_pending_profile_update(user.id, sid)
@@ -517,7 +523,6 @@ class GenieOrchestrator:
                                                 },
                                             }
                                         )
-                                        # Stop loop so user explicitly confirms in next turn.
                                         step_calls = []
                                         break
                                     else:
@@ -557,8 +562,6 @@ class GenieOrchestrator:
                                         )
                                         continue
 
-                                # Guardrail 2: Enforce 4-step preview & >₹2,000 approval gates
-                                # and inject raw tokens solely from protected GenieTokenStore.
                                 if tool_name == "renew_order_confirmation":
                                     st = self.token_store.get_state(user.id, sid, now=current_now)
                                     if (
@@ -695,7 +698,6 @@ class GenieOrchestrator:
                                     if st.requires_additional_confirmation:
                                         call_args["renewed_confirmation_token"] = st.renewed_token
 
-                                # Invoke actual /mcp tool over Streamable HTTP
                                 raw_mcp_res = await mcp.call_tool(tool_name, call_args)
                                 ok, res_payload = _parse_mcp_call_result(raw_mcp_res)
 
@@ -710,7 +712,7 @@ class GenieOrchestrator:
                                         self.token_store.clear_tokens(user.id, sid)
                                         turn_state.has_active_preview = False
                                     redacted_err = _scrub(res_payload)
-                                    summary = _scrub_text(
+                                    summary = _scrub_display_text(
                                         str(err_obj.get("message") or f"{tool_name} failed")
                                     )
                                     collected_traces.append(
@@ -740,7 +742,6 @@ class GenieOrchestrator:
                                     )
                                     continue
 
-                                # Intercept and isolate raw confirmation tokens in GenieTokenStore.
                                 if tool_name == "preview_order":
                                     raw_tok = str(res_payload.get("confirmation_token") or "")
                                     if raw_tok:
@@ -847,7 +848,7 @@ class GenieOrchestrator:
                                     self.token_store.clear_tokens(user.id, sid)
                                     turn_state.has_active_preview = False
 
-                                summary_txt = _scrub_text(
+                                summary_txt = _scrub_display_text(
                                     _summarize_tool_success(tool_name, res_payload)
                                 )
                                 llm_safe_payload = sanitize_tool_result_for_llm(
@@ -880,11 +881,10 @@ class GenieOrchestrator:
                             if not step_calls:
                                 break
 
-            final_assistant_text = _scrub_text("".join(collected_text_parts).strip())
+            final_assistant_text = _scrub_display_text("".join(collected_text_parts).strip())
             if not final_assistant_text:
                 final_assistant_text = "How can I help with your order?"
 
-            # Persist redacted user & assistant messages with zero raw tokens/secrets.
             now_persist = now_provider() if now_provider else datetime.now(UTC)
             db_session.add(
                 GenieMessage(

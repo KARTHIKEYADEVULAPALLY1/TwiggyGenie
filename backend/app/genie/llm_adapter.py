@@ -61,6 +61,16 @@ _CUISINE_KEYWORDS = (
     "fast food",
     "cafe",
 )
+_TYPO_MAP = {
+    "birayani": "biryani",
+    "briyani": "biryani",
+    "muttonn": "mutton",
+}
+
+
+def _normalize_search_query(text: str) -> str:
+    tokens = re.findall(r"[a-z0-9]+", text.lower())
+    return " ".join(_TYPO_MAP.get(t, t) for t in tokens)
 
 
 @dataclass(frozen=True)
@@ -286,7 +296,6 @@ class DeterministicOfflineAdapter:
                         "get me",
                     )
                 ):
-                    # Ask for preview before place_order (never auto-place in same turn).
                     yield LLMStreamEvent(
                         type="tool_calls",
                         tool_calls=[
@@ -469,7 +478,6 @@ class DeterministicOfflineAdapter:
             if tool_name == "search_dishes":
                 dishes = payload.get("dishes") or []
                 if not dishes:
-                    # Offer safe alternatives in user's city if requested item is absent/blocked.
                     if not any(m.get("name") == "search_restaurants" for m in tool_msgs):
                         msg = (
                             "No safe dishes matching that exact request are available under your "
@@ -504,13 +512,11 @@ class DeterministicOfflineAdapter:
                     yield ev
                 return
 
-            # Generic fallback summary
             async for ev in _yield_chunked_text(f"Completed `{tool_name}` successfully."):
                 yield ev
             return
 
         # Case B: First model step for this user message.
-        # 1. Expired / missing confirmation recovery (never guess tokens!)
         if turn_state.missing_or_expired_confirmation and is_explicit_affirmative(user_msg):
             msg = (
                 "No active confirmation token is available (it may have expired after 10 minutes "
@@ -520,7 +526,6 @@ class DeterministicOfflineAdapter:
                 yield ev
             return
 
-        # 2. Explicit profile confirmation handling
         if turn_state.pending_profile_update is not None:
             if is_explicit_affirmative(user_msg):
                 yield LLMStreamEvent(
@@ -540,7 +545,6 @@ class DeterministicOfflineAdapter:
                     yield ev
                 return
 
-        # 3. Explicit user-originated profile update request -> propose & confirm first
         proposed_profile = detect_explicit_profile_change_intent(user_msg)
         if proposed_profile is not None:
             yield LLMStreamEvent(
@@ -555,7 +559,6 @@ class DeterministicOfflineAdapter:
             )
             return
 
-        # 4. Cart replacement confirmation
         if turn_state.replace_cart_candidate_dish_id and is_explicit_affirmative(user_msg):
             yield LLMStreamEvent(
                 type="tool_calls",
@@ -573,7 +576,6 @@ class DeterministicOfflineAdapter:
             )
             return
 
-        # 5. Active order preview confirmation flow (4-step + >₹2,000 separate renewal gate)
         if turn_state.has_active_preview and is_explicit_affirmative(user_msg):
             if turn_state.requires_additional_confirmation:
                 total = (turn_state.preview_summary or {}).get("total_amount")
@@ -609,7 +611,6 @@ class DeterministicOfflineAdapter:
             )
             return
 
-        # 6. Profile/preference recall inquiry
         if any(
             k in lower
             for k in ("my profile", "my preferences", "what do you remember", "saved preferences")
@@ -624,7 +625,6 @@ class DeterministicOfflineAdapter:
                 yield ev
             return
 
-        # 7. Ambiguous intent detection ("something nice", "make it two" with empty cart)
         cart_items = (turn_state.current_cart or {}).get("items") or []
         if lower in ("something nice", "anything", "surprise me", "food"):
             msg = (
@@ -653,7 +653,6 @@ class DeterministicOfflineAdapter:
             )
             return
 
-        # 8. Unavailable / nonexistent restaurant check
         if "spice house 7" in lower:
             msg = (
                 "'Spice House 7' is not a valid restaurant in our catalog. Would you like me "
@@ -663,7 +662,6 @@ class DeterministicOfflineAdapter:
                 yield ev
             return
 
-        # 9. Explicit order operations
         uuid_match = _UUID_RE.search(user_msg)
         if "cancel" in lower and uuid_match:
             yield LLMStreamEvent(
@@ -708,7 +706,6 @@ class DeterministicOfflineAdapter:
             )
             return
 
-        # 10. Explicit dish ID (`Dxxxx`) or restaurant ID (`Rxxx`)
         dish_match = _DISH_ID_RE.search(user_msg)
         if dish_match and ("add" in lower or "order" in lower or "want" in lower):
             yield LLMStreamEvent(
@@ -740,8 +737,9 @@ class DeterministicOfflineAdapter:
             )
             return
 
-        # 11. Filtered search / order intent from user constraints
-        args: dict[str, Any] = {"safe_only": True, "limit": 10}
+        # Step 11: Filtered search / order intent from user constraints
+        norm_query = _normalize_search_query(user_msg)
+        args: dict[str, Any] = {"safe_only": True, "limit": 5 if "best" in norm_query else 10}
         for city in _CITY_NAMES:
             if city.lower() in lower:
                 args["city"] = city
@@ -762,20 +760,22 @@ class DeterministicOfflineAdapter:
             args["max_spice"] = 1
 
         for cuisine in _CUISINE_KEYWORDS:
-            if cuisine in lower:
+            if cuisine in norm_query:
                 args["cuisine"] = "Desserts" if cuisine == "dessert" else cuisine.title()
                 break
 
         for dish_kw in (
+            "mutton biryani",
             "prawn curry",
             "egg fried rice",
             "paneer biryani",
             "chicken biryani",
             "biryani",
+            "mutton",
             "dosa",
             "idli",
         ):
-            if dish_kw in lower:
+            if dish_kw in norm_query:
                 args["query"] = dish_kw
                 break
 
@@ -783,7 +783,7 @@ class DeterministicOfflineAdapter:
             rest_args: dict[str, Any] = {
                 "city": args["city"],
                 "is_open": True,
-                "limit": 10,
+                "limit": args["limit"],
             }
             if "cuisine" in args:
                 rest_args["cuisine"] = args["cuisine"]
