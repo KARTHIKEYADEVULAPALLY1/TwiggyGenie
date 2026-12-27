@@ -131,6 +131,7 @@ export interface OrderItemSnapshot {
 export interface OrderRecord {
   order_id: string;
   restaurant_id: string;
+  restaurant_name?: string | null;
   status: OrderStatus;
   total_amount: number;
   prep_minutes: number;

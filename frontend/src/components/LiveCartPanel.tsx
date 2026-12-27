@@ -164,8 +164,16 @@ export function LiveCartPanel() {
                 {cart.max_prep_minutes ?? '-'} min / {cart.estimated_eta_minutes ?? '-'} min
               </span>
             </div>
-            <div className="flex justify-between text-sm font-bold text-slate-900">
+            <div className="flex justify-between">
               <span>Subtotal</span>
+              <span className="tabular-nums font-medium text-slate-800">₹{cart.total_amount}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Delivery</span>
+              <span className="font-medium text-green-700">₹0 (Free)</span>
+            </div>
+            <div className="flex justify-between border-t border-slate-100 pt-1 text-sm font-bold text-slate-900">
+              <span>Total</span>
               <span className="tabular-nums">₹{cart.total_amount}</span>
             </div>
           </div>

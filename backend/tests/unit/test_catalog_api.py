@@ -324,3 +324,83 @@ async def test_search_dishes_enforces_backend_safety_independently_of_query_diet
         for d in res_unsafe.json()["dishes"]:
             assert d["is_safe_for_user"] is False
             assert "ALLERGEN_VIOLATION:egg" in d["blocked_reasons"]
+
+
+async def test_search_dishes_query_token_ranking_and_no_unrelated_fallback() -> None:
+    uid_nonveg = uuid.uuid4()
+    nonveg_user = User(id=uid_nonveg, diet="nonveg", allergens=[], city="Hyderabad")
+    uid_veg = uuid.uuid4()
+    veg_user = User(id=uid_veg, diet="veg", allergens=[], city="Hyderabad")
+
+    app, settings = _make_catalog_app({uid_nonveg: nonveg_user, uid_veg: veg_user})
+    tok_nonveg = create_access_token(uid_nonveg, settings)
+    tok_veg = create_access_token(uid_veg, settings)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # "best mutton biryani" prioritizes dishes matching both mutton & biryani first
+        res_mb = await client.get(
+            "/api/dishes?city=Hyderabad&q=best%20mutton%20biryani&limit=50",
+            headers={"Authorization": f"Bearer {tok_nonveg}"},
+        )
+        assert res_mb.status_code == 200
+        dishes_mb = res_mb.json()["dishes"]
+        assert len(dishes_mb) > 0
+        # Top dishes must contain both "mutton" and "biryani", sorted by rating desc
+        both_count = sum(
+            1
+            for d in dishes_mb
+            if "mutton" in d["name"].lower() and "biryani" in d["name"].lower()
+        )
+        assert both_count > 0
+        for d in dishes_mb[:both_count]:
+            assert "mutton" in d["name"].lower()
+            assert "biryani" in d["name"].lower()
+        top_ratings = [d["rating"] for d in dishes_mb[:both_count]]
+        assert top_ratings == sorted(top_ratings, reverse=True)
+        # Never includes unrelated dishes like Chettinad Chicken / Masala Dosa / Crab Masala
+        for d in dishes_mb:
+            name_l = d["name"].lower()
+            assert "mutton" in name_l or "biryani" in name_l
+            assert "masala dosa" not in name_l
+            assert "crab masala" not in name_l
+
+        # "mutton" returns only mutton dishes (not 300+ unrelated dishes)
+        res_mutton = await client.get(
+            "/api/dishes?q=mutton&limit=120",
+            headers={"Authorization": f"Bearer {tok_nonveg}"},
+        )
+        assert res_mutton.status_code == 200
+        assert 0 < res_mutton.json()["total_matched"] < 100
+        for d in res_mutton.json()["dishes"]:
+            assert "mutton" in d["name"].lower()
+
+        # Partial multi-token query when no dish has all tokens ranks 2/3 before 1/3
+        # and excludes unrelated dishes
+        res_hyb = await client.get(
+            "/api/dishes?city=Hyderabad&q=hyderabadi%20mutton%20biryani&limit=30",
+            headers={"Authorization": f"Bearer {tok_nonveg}"},
+        )
+        assert res_hyb.status_code == 200
+        hyb_dishes = res_hyb.json()["dishes"]
+        assert len(hyb_dishes) > 0
+        for d in hyb_dishes:
+            name_l = d["name"].lower()
+            assert any(tok in name_l for tok in ("hyderabadi", "mutton", "biryani"))
+            assert "masala dosa" not in name_l
+
+        # Non-matching specific dish query never falls back to unrelated dishes
+        res_none = await client.get(
+            "/api/dishes?city=Hyderabad&q=dragonfruit%20sushi&limit=20",
+            headers={"Authorization": f"Bearer {tok_nonveg}"},
+        )
+        assert res_none.status_code == 200
+        assert res_none.json()["total_matched"] == 0
+        assert res_none.json()["dishes"] == []
+
+        # Veg user searching "mutton biryani" never receives nonveg dishes
+        res_veg_mb = await client.get(
+            "/api/dishes?city=Hyderabad&q=mutton%20biryani&limit=20",
+            headers={"Authorization": f"Bearer {tok_veg}"},
+        )
+        assert res_veg_mb.status_code == 200
+        assert res_veg_mb.json()["total_matched"] == 0

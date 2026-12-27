@@ -30,7 +30,16 @@ export function ProfilePage() {
   );
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [showSavedToast, setShowSavedToast] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!showSavedToast) {
+      return;
+    }
+    const timerId = window.setTimeout(() => setShowSavedToast(false), 4000);
+    return () => window.clearTimeout(timerId);
+  }, [showSavedToast]);
 
   useEffect(() => {
     if (!user) {
@@ -55,11 +64,12 @@ export function ProfilePage() {
     e.preventDefault();
     setError(null);
     setSavedMsg(null);
+    setShowSavedToast(false);
 
     let budget: number | null = null;
     if (budgetText.trim() !== '') {
       budget = Number(budgetText.trim());
-      if (!Number.isInteger(budget) || budget <= 0) {
+      if (!Number.isFinite(budget) || !Number.isInteger(budget) || budget <= 0) {
         setError('Budget must be strictly greater than 0 INR, or left blank for null.');
         return;
       }
@@ -68,17 +78,25 @@ export function ProfilePage() {
     const latTrim = deliveryLat.trim();
     const lngTrim = deliveryLng.trim();
     if ((latTrim === '') !== (lngTrim === '')) {
-      setError('Provide both delivery_lat and delivery_lng together, or leave both blank.');
+      setError('Provide both delivery latitude and longitude together, or leave both blank.');
       return;
     }
 
     const parsedLat = latTrim === '' ? null : Number(latTrim);
     const parsedLng = lngTrim === '' ? null : Number(lngTrim);
     if (
-      (parsedLat !== null && Number.isNaN(parsedLat)) ||
-      (parsedLng !== null && Number.isNaN(parsedLng))
+      (parsedLat !== null && !Number.isFinite(parsedLat)) ||
+      (parsedLng !== null && !Number.isFinite(parsedLng))
     ) {
       setError('Coordinates must be valid numbers.');
+      return;
+    }
+    if (parsedLat !== null && (parsedLat < -90 || parsedLat > 90)) {
+      setError('Delivery latitude must be between -90 and 90.');
+      return;
+    }
+    if (parsedLng !== null && (parsedLng < -180 || parsedLng > 180)) {
+      setError('Delivery longitude must be between -180 and 180.');
       return;
     }
 
@@ -98,9 +116,10 @@ export function ProfilePage() {
       }
       setSavedMsg(
         updated.confirmations_invalidated
-          ? 'Profile saved. Previous preview confirmations were invalidated.'
-          : 'Profile preferences saved.',
+          ? 'Saved: Profile preferences updated. Previous preview confirmations were invalidated.'
+          : 'Saved: Profile preferences updated.',
       );
+      setShowSavedToast(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
@@ -137,12 +156,15 @@ export function ProfilePage() {
         )}
 
         {savedMsg && (
-          <div className="mt-3 rounded-md border border-green-300 bg-green-50 p-3 text-xs text-green-800">
+          <div
+            role="status"
+            className="mt-3 rounded-md border border-green-300 bg-green-50 p-3 text-xs font-medium text-green-800"
+          >
             {savedMsg}
           </div>
         )}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+        <form noValidate onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="block text-xs font-medium text-slate-700">
               Diet
@@ -207,6 +229,8 @@ export function ProfilePage() {
             Budget (INR, leave blank for null / no cap)
             <input
               type="number"
+              min={1}
+              step={1}
               value={budgetText}
               onChange={(e) => setBudgetText(e.target.value)}
               placeholder="Blank = null"
@@ -227,9 +251,12 @@ export function ProfilePage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="block text-xs font-medium text-slate-700">
-              Delivery Latitude (optional)
+              Delivery Latitude (optional, -90 to 90)
               <input
-                type="text"
+                type="number"
+                step="any"
+                min={-90}
+                max={90}
                 value={deliveryLat}
                 onChange={(e) => setDeliveryLat(e.target.value)}
                 placeholder="e.g. 12.9716"
@@ -238,9 +265,12 @@ export function ProfilePage() {
             </label>
 
             <label className="block text-xs font-medium text-slate-700">
-              Delivery Longitude (optional)
+              Delivery Longitude (optional, -180 to 180)
               <input
-                type="text"
+                type="number"
+                step="any"
+                min={-180}
+                max={180}
                 value={deliveryLng}
                 onChange={(e) => setDeliveryLng(e.target.value)}
                 placeholder="e.g. 77.5946"
@@ -258,6 +288,24 @@ export function ProfilePage() {
           </button>
         </form>
       </div>
+
+      {showSavedToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-lg border border-green-300 bg-green-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg"
+        >
+          <span>Saved</span>
+          <button
+            type="button"
+            onClick={() => setShowSavedToast(false)}
+            aria-label="Dismiss saved notification"
+            className="rounded px-1 text-green-100 hover:bg-green-700 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </WorkspaceShell>
   );
 }

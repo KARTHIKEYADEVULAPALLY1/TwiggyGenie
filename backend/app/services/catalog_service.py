@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -23,6 +24,102 @@ from app.domain.eta import (
     resolve_eta_coordinates,
 )
 from app.errors import NotFoundError
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_DISH_QUERY_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "any",
+        "at",
+        "best",
+        "dish",
+        "dishes",
+        "famous",
+        "find",
+        "food",
+        "for",
+        "from",
+        "good",
+        "in",
+        "is",
+        "list",
+        "me",
+        "near",
+        "nice",
+        "of",
+        "on",
+        "open",
+        "or",
+        "order",
+        "please",
+        "popular",
+        "recommended",
+        "show",
+        "some",
+        "tasty",
+        "the",
+        "top",
+        "want",
+        "with",
+    }
+)
+
+
+def _token_variants(token: str) -> tuple[str, ...]:
+    if len(token) > 3 and token.endswith("ies"):
+        return (token, f"{token[:-3]}y")
+    if len(token) > 3 and token.endswith("es") and token[-3] in ("s", "x", "z", "h"):
+        return (token, token[:-2], token[:-1])
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return (token, token[:-1])
+    return (token,)
+
+
+def _extract_dish_query_tokens(raw_query: str) -> list[str]:
+    raw_tokens = _WORD_RE.findall(raw_query.lower())
+    if not raw_tokens:
+        return []
+    deduped_raw = list(dict.fromkeys(raw_tokens))
+    meaningful = [
+        tok
+        for tok in deduped_raw
+        if tok not in _DISH_QUERY_STOPWORDS and not tok.isdigit()
+    ]
+    return meaningful if meaningful else deduped_raw
+
+
+def _score_dish_name_match(
+    dish_name: str,
+    raw_query: str,
+    tokens: list[str],
+) -> tuple[int, int, int, int] | None:
+    """Return ``(exact_phrase, all_tokens, matched_tokens, whole_word_hits)`` or ``None``."""
+    name_lower = dish_name.lower()
+    name_words = set(_WORD_RE.findall(name_lower))
+
+    matched_tokens = 0
+    whole_word_hits = 0
+    for tok in tokens:
+        variants = _token_variants(tok)
+        if any(v in name_words for v in variants):
+            matched_tokens += 1
+            whole_word_hits += 1
+        elif any(v in name_lower for v in variants):
+            matched_tokens += 1
+
+    if matched_tokens == 0:
+        return None
+
+    phrase_candidates = {
+        raw_query.strip().lower(),
+        " ".join(tokens),
+        " ".join(_token_variants(t)[-1] for t in tokens),
+    }
+    exact_phrase = 1 if any(p and p in name_lower for p in phrase_candidates) else 0
+    all_tokens = 1 if matched_tokens == len(tokens) else 0
+    return (exact_phrase, all_tokens, matched_tokens, whole_word_hits)
 
 
 @dataclass(frozen=True)
@@ -342,14 +439,35 @@ class CatalogService:
             stmt = stmt.where(Dish.spice_level <= filters.max_spice)
         if filters.min_rating is not None:
             stmt = stmt.where(Dish.rating >= filters.min_rating)
-        if filters.q:
-            stmt = stmt.where(Dish.name.ilike(f"%{filters.q.strip()}%"))
 
         stmt = stmt.order_by(Dish.rating.desc(), Dish.id.asc())
         rows = (await session.execute(stmt)).all()
 
-        matched: list[MenuDishItem] = []
+        raw_query = (filters.q or "").strip()
+        query_tokens: list[str] = []
+        if raw_query:
+            query_tokens = _extract_dish_query_tokens(raw_query)
+            if not query_tokens:
+                return [], 0
+
+        scored_items: list[tuple[tuple[int, int, int, int], MenuDishItem]] = []
+        all_token_in_catalog = False
+
         for dish, restaurant in rows:
+            if filters.diet is not None and not is_diet_compatible(
+                filters.diet, dish.veg_type, dish.jain_friendly
+            ):
+                continue
+
+            score = (0, 0, 0, 0)
+            if query_tokens:
+                maybe_score = _score_dish_name_match(dish.name, raw_query, query_tokens)
+                if maybe_score is None:
+                    continue
+                score = maybe_score
+                if score[1] == 1:
+                    all_token_in_catalog = True
+
             # Always evaluate authenticated user diet, allergens, and restaurant openness.
             safety = evaluate_dish_safety(
                 diet=user.diet,
@@ -360,11 +478,6 @@ class CatalogService:
                 is_open=restaurant.is_open,
             )
             if filters.safe_only and not safety.is_safe:
-                continue
-
-            if filters.diet is not None and not is_diet_compatible(
-                filters.diet, dish.veg_type, dish.jain_friendly
-            ):
                 continue
 
             user_lat, user_lng = _resolve_user_coords_with_restaurant_fallback(user, restaurant)
@@ -380,16 +493,40 @@ class CatalogService:
             if filters.max_eta_minutes is not None and eta > filters.max_eta_minutes:
                 continue
 
-            matched.append(
-                MenuDishItem(
-                    dish=dish,
-                    restaurant=restaurant,
-                    estimated_eta_minutes=eta,
-                    is_safe_for_user=safety.is_safe,
-                    blocked_reasons=safety.blocked_reasons,
+            scored_items.append(
+                (
+                    score,
+                    MenuDishItem(
+                        dish=dish,
+                        restaurant=restaurant,
+                        estimated_eta_minutes=eta,
+                        is_safe_for_user=safety.is_safe,
+                        blocked_reasons=safety.blocked_reasons,
+                    ),
                 )
             )
 
+        if query_tokens:
+            if (
+                filters.safe_only
+                and len(query_tokens) > 1
+                and all_token_in_catalog
+                and not any(score[1] == 1 for score, _ in scored_items)
+            ):
+                return [], 0
+
+            scored_items.sort(
+                key=lambda entry: (
+                    -entry[0][0],
+                    -entry[0][1],
+                    -entry[0][2],
+                    -entry[0][3],
+                    -entry[1].dish.rating,
+                    entry[1].dish.id,
+                )
+            )
+
+        matched = [item for _, item in scored_items]
         total_matched = len(matched)
         paged = matched[filters.offset : filters.offset + filters.limit]
         return paged, total_matched

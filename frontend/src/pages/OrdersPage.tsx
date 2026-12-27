@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { cancelOrderApi, fetchOrdersApi } from '../api/client';
+import { cancelOrderApi, fetchOrdersApi, fetchRestaurants } from '../api/client';
 import { subscribeOrderEvents } from '../api/sse';
 import { OrderTimelineCard } from '../components/OrderTimelineCard';
 import { WorkspaceShell } from '../components/WorkspaceShell';
@@ -9,6 +9,7 @@ import type { OrderRecord } from '../types/api';
 export function OrdersPage() {
   const { token } = useAuth();
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [restaurantNames, setRestaurantNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [sseConnected, setSseConnected] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -36,6 +37,30 @@ export function OrdersPage() {
   useEffect(() => {
     void loadOrders();
   }, [loadOrders]);
+
+  useEffect(() => {
+    if (!token) {
+      return;
+    }
+    let active = true;
+    void fetchRestaurants(token, { respect_profile: false, limit: 120 })
+      .then((res) => {
+        if (!active || !Array.isArray(res.restaurants)) {
+          return;
+        }
+        const map: Record<string, string> = {};
+        for (const r of res.restaurants) {
+          map[r.id] = r.name;
+        }
+        setRestaurantNames(map);
+      })
+      .catch(() => {
+        // Non-critical lookup: fall back to restaurant_id if catalog lookup is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   useEffect(() => {
     if (!token) {
@@ -142,6 +167,7 @@ export function OrdersPage() {
               <OrderTimelineCard
                 key={order.order_id}
                 order={order}
+                restaurantName={restaurantNames[order.restaurant_id]}
                 cancelling={cancellingId === order.order_id}
                 onCancel={(id) => void handleCancel(id)}
               />

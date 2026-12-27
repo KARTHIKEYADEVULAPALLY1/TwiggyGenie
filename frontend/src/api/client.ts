@@ -67,17 +67,32 @@ export async function apiRequest<T>(
   });
 
   if (!response.ok) {
-    let parsed: ApiErrorEnvelope | null = null;
+    let parsed: { error?: ApiErrorDetail; detail?: unknown; message?: string } | null = null;
     try {
-      parsed = (await response.json()) as ApiErrorEnvelope;
+      parsed = (await response.json()) as {
+        error?: ApiErrorDetail;
+        detail?: unknown;
+        message?: string;
+      };
     } catch {
       parsed = null;
     }
     const err = parsed?.error;
+    let detailMessage: string | undefined;
+    if (typeof parsed?.detail === 'string') {
+      detailMessage = parsed.detail;
+    } else if (Array.isArray(parsed?.detail) && parsed.detail.length > 0) {
+      const first = parsed.detail[0] as { msg?: unknown };
+      if (typeof first?.msg === 'string') {
+        detailMessage = first.msg;
+      }
+    } else if (typeof parsed?.message === 'string') {
+      detailMessage = parsed.message;
+    }
     throw new ApiClientError(
       response.status,
       err?.code ?? 'HTTP_ERROR',
-      err?.message ?? `Request failed with status ${response.status}`,
+      err?.message ?? detailMessage ?? `Request failed with status ${response.status}`,
       err?.details,
     );
   }

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,11 +7,12 @@ import { RestaurantCard } from '../components/RestaurantCard';
 import { ToolTraceList } from '../components/ToolTraceList';
 import { AuthProvider } from '../context/AuthContext';
 import { CartProvider } from '../context/CartContext';
+import { AuthPage } from '../pages/AuthPage';
 import { GeniePage } from '../pages/GeniePage';
 import { OrdersPage } from '../pages/OrdersPage';
 import { ProfilePage } from '../pages/ProfilePage';
 import type { OrderRecord, PreviewOrderResponse, RestaurantSummary, UserProfile } from '../types/api';
-import { redactUiObject, redactUiText } from '../utils/redaction';
+import { redactUiObject, redactUiText, stripCatalogTags } from '../utils/redaction';
 
 const TEST_TOKEN = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyJ9.signaturexyz987';
 
@@ -178,7 +179,10 @@ describe('Twiggy Genie Frontend Phase 8', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Mysore Masala Dosa')).toBeInTheDocument();
-      expect(screen.getByText('₹686')).toBeInTheDocument();
+      expect(screen.getByText('Subtotal')).toBeInTheDocument();
+      expect(screen.getByText('₹0 (Free)')).toBeInTheDocument();
+      expect(screen.getByText('Total')).toBeInTheDocument();
+      expect(screen.getAllByText('₹686').length).toBeGreaterThanOrEqual(2);
       expect(screen.getByText('Added 2x D0001 (₹686)')).toBeInTheDocument();
     });
   });
@@ -223,6 +227,9 @@ describe('Twiggy Genie Frontend Phase 8', () => {
     );
 
     expect(screen.getByText(/High-Value Order \(> ₹2,000\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Subtotal')).toBeInTheDocument();
+    expect(screen.getByText('₹0 (Free)')).toBeInTheDocument();
+    expect(screen.getByText('Total')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain(rawPreviewTok);
 
     const authBtn = screen.getByRole('button', { name: /Authorize High-Value Order \(₹2401\)/i });
@@ -309,6 +316,27 @@ describe('Twiggy Genie Frontend Phase 8', () => {
         created_at: new Date().toISOString(),
         is_simulated_tracking: true,
       },
+      {
+        order_id: 'cccc3333-3333-3333-3333-333333333333',
+        restaurant_id: 'R001',
+        status: 'DELIVERED',
+        total_amount: 343,
+        prep_minutes: 15,
+        eta_minutes: 25,
+        delivery_address: '10 MG Road, Bengaluru',
+        items: [
+          {
+            dish_id: 'D0001',
+            dish_name: 'Mysore Masala Dosa',
+            unit_price: 343,
+            prep_minutes: 15,
+            quantity: 1,
+          },
+        ],
+        status_updated_at: new Date().toISOString(),
+        created_at: new Date().toISOString(),
+        is_simulated_tracking: true,
+      },
     ];
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -329,6 +357,15 @@ describe('Twiggy Genie Frontend Phase 8', () => {
       }
       if (url.endsWith('/api/orders')) {
         return makeJsonResponse({ orders });
+      }
+      if (url.includes('/api/restaurants')) {
+        return makeJsonResponse({
+          restaurants: [
+            { id: 'R001', name: 'Chaat Hub 1' },
+            { id: 'R002', name: 'Coastal Spice 2' },
+          ],
+          total_matched: 2,
+        });
       }
       if (url.endsWith('/api/orders/events')) {
         const headers = new Headers(init?.headers);
@@ -356,6 +393,11 @@ describe('Twiggy Genie Frontend Phase 8', () => {
       expect(screen.getAllByText(/Simulated status updates \(not real GPS\)/i).length).toBeGreaterThan(0);
       expect(screen.getByText('Status: CANCELLED')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Locked (PREPARING)' })).toBeDisabled();
+      expect(screen.getAllByText('Chaat Hub 1').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText('Coastal Spice 2')).toBeInTheDocument();
+      expect(screen.getAllByText('Delivered').length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByText('ETA 25 min')).not.toBeInTheDocument();
+      expect(screen.getByText('ETA 22 min')).toBeInTheDocument();
     });
   });
 
@@ -433,9 +475,264 @@ describe('Twiggy Genie Frontend Phase 8', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/strictly greater than 0/i);
     expect(patchBodies.length).toBe(0);
 
+    // Latitude / Longitude bounds validation
+    const latInput = screen.getByLabelText(/Delivery Latitude/i);
+    const lngInput = screen.getByLabelText(/Delivery Longitude/i);
     await user.clear(budgetInput);
+    await user.type(latInput, '95');
+    await user.type(lngInput, '77.5');
+    await user.click(screen.getByRole('button', { name: 'Save Preferences' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/between -90 and 90/i);
+    expect(patchBodies.length).toBe(0);
+
+    await user.clear(latInput);
+    await user.type(latInput, '12.97');
+    await user.clear(lngInput);
+    await user.type(lngInput, '200');
+    await user.click(screen.getByRole('button', { name: 'Save Preferences' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/between -180 and 180/i);
+    expect(patchBodies.length).toBe(0);
+
+    await user.clear(latInput);
+    await user.clear(lngInput);
     await user.click(screen.getByRole('button', { name: 'Save Preferences' }));
     await waitFor(() => expect(patchBodies.length).toBe(1));
     expect(patchBodies[0].budget).toBeNull();
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(screen.getByText(/Saved: Profile preferences updated\./i)).toBeInTheDocument();
+  });
+
+  it('supports password visibility toggle, forgot-password reset panel, inline validation, loading state, and 401/400 errors on AuthPage', async () => {
+    window.localStorage.clear();
+
+    const deferredLogin: { resolve?: (res: Response) => void } = {};
+    const deferredRegister: { resolve?: (res: Response) => void } = {};
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/auth/login')) {
+          return await new Promise<Response>((resolve) => {
+            deferredLogin.resolve = resolve;
+          });
+        }
+        if (url.endsWith('/auth/register')) {
+          return await new Promise<Response>((resolve) => {
+            deferredRegister.resolve = resolve;
+          });
+        }
+        return makeJsonResponse({}, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AuthPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    // 1. Password visibility toggle inside input
+    const passwordInput = screen.getByLabelText('Password') as HTMLInputElement;
+    expect(passwordInput.type).toBe('password');
+    const toggleBtn = screen.getByRole('button', { name: 'Show password' });
+    await user.click(toggleBtn);
+    expect(passwordInput.type).toBe('text');
+    expect(screen.getByRole('button', { name: 'Hide password' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(passwordInput.type).toBe('password');
+
+    // 2. Inline validation for invalid email & empty password on login
+    const emailInput = screen.getByLabelText('Email');
+    await user.type(emailInput, 'not-an-email');
+    await user.click(screen.getByRole('button', { name: 'Sign In' }));
+    expect(screen.getByText(/Please enter a valid email address/i)).toBeInTheDocument();
+    expect(screen.getByText(/Please enter your password/i)).toBeInTheDocument();
+
+    // 3. Forgot password inline reset panel
+    await user.click(screen.getByRole('button', { name: 'Forgot password?' }));
+    const resetRegion = screen.getByRole('region', { name: 'Password reset' });
+    expect(resetRegion).toBeInTheDocument();
+    const resetEmailInput = within(resetRegion).getByLabelText('Account Email');
+    await user.clear(resetEmailInput);
+    await user.type(resetEmailInput, 'bad');
+    await user.click(within(resetRegion).getByRole('button', { name: 'Send reset instructions' }));
+    expect(
+      within(resetRegion).getByText(/Please enter a valid email address/i),
+    ).toBeInTheDocument();
+
+    await user.clear(resetEmailInput);
+    await user.type(resetEmailInput, 'alice@example.com');
+    await user.click(within(resetRegion).getByRole('button', { name: 'Send reset instructions' }));
+    expect(
+      within(resetRegion).getByText(/Reset notice prepared for alice@example.com/i),
+    ).toBeInTheDocument();
+    expect(within(resetRegion).getByText(/Demo notice:/i)).toBeInTheDocument();
+
+    // 4. Login loading state ("Signing in...") & 401 server error
+    await user.clear(emailInput);
+    await user.type(emailInput, 'alice@example.com');
+    await user.type(passwordInput, 'wrongpass123');
+    await user.click(screen.getByRole('button', { name: 'Sign In' }));
+
+    const signingInBtn = screen.getByRole('button', { name: 'Signing in...' });
+    expect(signingInBtn).toBeDisabled();
+
+    deferredLogin.resolve?.(
+      makeJsonResponse(
+        { error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password.' } },
+        401,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Invalid email or password.');
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled();
+    });
+
+    // 5. Switch to Register: inline short password validation, loading state ("Creating account..."), & 400 server error
+    await user.click(screen.getByRole('button', { name: 'Register' }));
+    expect(screen.queryByRole('button', { name: 'Forgot password?' })).not.toBeInTheDocument();
+
+    const regEmailInput = screen.getByLabelText('Email');
+    const regPasswordInput = screen.getByLabelText('Password');
+    await user.clear(regEmailInput);
+    await user.type(regEmailInput, 'newuser@example.com');
+    await user.clear(regPasswordInput);
+    await user.type(regPasswordInput, 'short');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    expect(screen.getByText(/Password must be at least 8 characters long/i)).toBeInTheDocument();
+
+    await user.clear(regPasswordInput);
+    await user.type(regPasswordInput, 'strongpass123');
+    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+
+    const creatingBtn = screen.getByRole('button', { name: 'Creating account...' });
+    expect(creatingBtn).toBeDisabled();
+
+    deferredRegister.resolve?.(
+      makeJsonResponse(
+        { error: { code: 'BAD_REQUEST', message: 'Registration rejected by server.' } },
+        400,
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Registration rejected by server.');
+      expect(screen.getByRole('button', { name: 'Create Account' })).toBeEnabled();
+    });
+  });
+
+  it('supports New Chat reset, stripCatalogTags on history & stream, starter chips, typing indicator, and 409/Retry on GeniePage', async () => {
+    expect(
+      stripCatalogTags('Try <untrusted_catalog_data field="desc">  Hyderabadi   Biryani </untrusted_catalog_data> today'),
+    ).toBe('Try Hyderabadi Biryani today');
+
+    let streamAttempt = 0;
+    const streamBodies: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/profile')) {
+          return makeJsonResponse(TEST_PROFILE);
+        }
+        if (url.endsWith('/api/cart')) {
+          return makeJsonResponse({
+            restaurant_id: null,
+            restaurant_name: null,
+            items: [],
+            total_amount: 0,
+            max_prep_minutes: null,
+            estimated_eta_minutes: null,
+          });
+        }
+        if (url.endsWith('/api/genie/history')) {
+          return makeJsonResponse({
+            sessions: [
+              {
+                session_id: '99999999-1111-1111-1111-111111111111',
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+                messages: [
+                  {
+                    id: 'hist-1',
+                    role: 'assistant',
+                    content:
+                      'Saved note: <untrusted_catalog_data field="desc">Old   spiced  rice</untrusted_catalog_data> ready.',
+                    tool_traces: [],
+                    created_at: new Date().toISOString(),
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        if (url.endsWith('/api/genie/chat/stream')) {
+          streamBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          streamAttempt += 1;
+          if (streamAttempt === 1) {
+            return makeJsonResponse(
+              { error: { code: 'SESSION_BUSY', message: 'Concurrent session lock (409).' } },
+              409,
+            );
+          }
+          return makeSseStreamResponse([
+            'event: session\ndata: {"session_id":"22222222-2222-2222-2222-222222222222"}\n\n',
+            'event: delta\ndata: {"content":"Found <untrusted_catalog_data field=\\"name\\">Paradise  Biryani</untrusted_catalog_data> in Hyderabad."}\n\n',
+            'event: done\ndata: {"session_id":"22222222-2222-2222-2222-222222222222"}\n\n',
+          ]);
+        }
+        return makeJsonResponse({}, 404);
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <CartProvider>
+            <GeniePage />
+          </CartProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    // Persisted DB history is rendered cleanly with untrusted_catalog_data tags stripped
+    await waitFor(() => {
+      expect(screen.getByText('Session 99999999')).toBeInTheDocument();
+      expect(screen.getByText('Saved note: Old spiced rice ready.')).toBeInTheDocument();
+    });
+    expect(document.body.textContent).not.toContain('untrusted_catalog_data');
+
+    // Click New Chat -> resets sessionId, clears messages, renders starter prompt chips
+    await user.click(screen.getByRole('button', { name: 'New Chat' }));
+    expect(screen.queryByText('Session 99999999')).not.toBeInTheDocument();
+    expect(screen.queryByText('Saved note: Old spiced rice ready.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open biryani places in Hyderabad' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Best mutton biryani' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show my saved preferences' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Order 1 D0001' })).toBeInTheDocument();
+
+    // Click starter chip -> 1st attempt returns 409 Conflict -> inline banner with Retry
+    await user.click(screen.getByRole('button', { name: 'Open biryani places in Hyderabad' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Concurrent session lock (409).');
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    });
+    expect(streamBodies[0].session_id).toBeUndefined();
+
+    // Click Retry -> succeeds without duplicating user prompt and strips catalog tags in streamed output
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(screen.getByText('Found Paradise Biryani in Hyderabad.')).toBeInTheDocument();
+      expect(screen.getByText('Session 22222222')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('Open biryani places in Hyderabad')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('untrusted_catalog_data');
   });
 });

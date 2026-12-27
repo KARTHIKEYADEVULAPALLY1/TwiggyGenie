@@ -14,15 +14,19 @@ function stepIndex(status: OrderStatus): number {
 
 export function OrderTimelineCard({
   order,
+  restaurantName,
   cancelling = false,
   onCancel,
 }: {
   order: OrderRecord;
+  restaurantName?: string | null;
   cancelling?: boolean;
   onCancel: (orderId: string) => void;
 }) {
   const canCancel = order.status === 'PLACED' || order.status === 'ACCEPTED';
   const currentIdx = stepIndex(order.status);
+  const resolvedRestaurantName = restaurantName ?? order.restaurant_name ?? null;
+  const isDelivered = order.status === 'DELIVERED';
 
   return (
     <article
@@ -35,9 +39,16 @@ export function OrderTimelineCard({
             <span className="font-mono text-xs font-semibold text-slate-700">
               {order.order_id}
             </span>
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600">
-              {order.restaurant_id}
-            </span>
+            {resolvedRestaurantName ? (
+              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800">
+                {resolvedRestaurantName}{' '}
+                <span className="font-mono text-slate-500">({order.restaurant_id})</span>
+              </span>
+            ) : (
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600">
+                {order.restaurant_id}
+              </span>
+            )}
             <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800">
               Simulated status updates (not real GPS)
             </span>
@@ -49,7 +60,13 @@ export function OrderTimelineCard({
 
         <div className="text-right">
           <p className="text-sm font-bold tabular-nums text-slate-900">₹{order.total_amount}</p>
-          <p className="text-xs tabular-nums text-slate-600">ETA {order.eta_minutes} min</p>
+          {isDelivered ? (
+            <p className="text-xs font-semibold text-green-700">Delivered</p>
+          ) : order.status === 'CANCELLED' ? (
+            <p className="text-xs font-medium text-red-700">Cancelled</p>
+          ) : (
+            <p className="text-xs tabular-nums text-slate-600">ETA {order.eta_minutes} min</p>
+          )}
         </div>
       </div>
 

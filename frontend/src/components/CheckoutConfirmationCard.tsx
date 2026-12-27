@@ -71,13 +71,27 @@ export function CheckoutConfirmationCard({
         ))}
       </ul>
 
-      <div className="mt-2 flex items-center justify-between text-xs text-slate-600">
-        <span>Prep max: {preview.max_prep_minutes} min · Delivery ETA</span>
-        <span className="tabular-nums font-semibold text-slate-900">{preview.eta_minutes} min</span>
-      </div>
-      <div className="mt-1 flex items-center justify-between text-sm font-bold text-slate-900">
-        <span>Exact Total</span>
-        <span className="tabular-nums">₹{preview.total_amount}</span>
+      <div className="mt-2 space-y-1 text-xs text-slate-600">
+        <div className="flex items-center justify-between">
+          <span>Prep max: {preview.max_prep_minutes} min · Delivery ETA</span>
+          <span className="tabular-nums font-semibold text-slate-900">
+            {preview.eta_minutes} min
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>Subtotal</span>
+          <span className="tabular-nums font-medium text-slate-800">
+            ₹{preview.total_amount}
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>Delivery</span>
+          <span className="font-medium text-green-700">₹0 (Free)</span>
+        </div>
+        <div className="flex items-center justify-between border-t border-slate-200 pt-1 text-sm font-bold text-slate-900">
+          <span>Total</span>
+          <span className="tabular-nums">₹{preview.total_amount}</span>
+        </div>
       </div>
 
       {isExpired ? (

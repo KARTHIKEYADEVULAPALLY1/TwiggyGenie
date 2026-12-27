@@ -502,6 +502,31 @@ async def test_mcp_eval_token_all_tools_high_value_flow_and_safety() -> None:
                     )
                     assert any(d["spice_level"] == 0 for d in sd["dishes"])
 
+                    # Veg user querying "mutton" via MCP search_dishes gets 0 dishes
+                    # (dietary safety enforced, no unrelated fallback)
+                    sd_mutton_veg = _sc(
+                        await mcp.call_tool(
+                            "search_dishes",
+                            {"query": "best mutton biryani", "limit": 20},
+                        )
+                    )
+                    assert sd_mutton_veg["total_matched"] == 0
+                    assert sd_mutton_veg["dishes"] == []
+
+                    # Veg user querying "best biryani" via MCP gets veg biryanis ranked cleanly
+                    sd_biryani_veg = _sc(
+                        await mcp.call_tool(
+                            "search_dishes",
+                            {"query": "best biryani", "limit": 20},
+                        )
+                    )
+                    assert sd_biryani_veg["total_matched"] > 0
+                    for d in sd_biryani_veg["dishes"]:
+                        assert "biryani" in d["name"].lower()
+                        assert d["veg_type"] == "veg"
+                        assert "gluten" not in d["allergens"]
+                        assert d["is_safe_for_user"] is True
+
                     # 4. get_menu returns blocked_reasons consistently
                     menu = _sc(await mcp.call_tool("get_menu", {"restaurant_id": "R001"}))
                     dishes_by_id = {d["id"]: d for d in menu["dishes"]}

@@ -822,7 +822,11 @@ class DeterministicOfflineAdapter:
                 args["query"] = dish_kw
                 break
 
-        if "restaurant" in lower or "list" in lower or "show" in lower or "open" in lower:
+        if (
+            "restaurant" in lower
+            or "places" in lower
+            or (("list" in lower or "show" in lower or "open" in lower) and "query" not in args)
+        ):
             rest_args: dict[str, Any] = {
                 "city": args["city"],
                 "is_open": True,
@@ -1177,4 +1181,8 @@ def create_llm_adapter(settings: Settings) -> LLMAdapter:
     raise DomainValidationError(
         f"Unsupported LLM provider '{provider}'.",
         code="LLM_PROVIDER_UNSUPPORTED",
-    )
+    )Apply these quick UI/UX polish fixes across the frontend:
+1. `/orders`: Hide or relabel the ETA when an order status is `DELIVERED` (show "Delivered" instead of an active ETA), and show the restaurant name alongside its `Rxxx` ID.
+2. `/profile`: Add input bounds validation (`Budget > 0`, valid latitude/longitude ranges) and show a clear "Saved" toast/confirmation message after updating.
+3. Order preview & cart: Show an explicit pricing breakdown (`Subtotal`, `Delivery: ₹0 (Free)`, `Total`).
+4. Run the frontend build/typecheck and fix any TypeScript or lint issues.

@@ -654,8 +654,9 @@ def register_mcp_tools(mcp: MCPServer) -> None:
     @mcp.tool(
         name="search_dishes",
         description=(
-            "Search dishes across restaurants with server-side filters and independent backend "
-            "safety checks."
+            "Search dishes across restaurants with server-side filters, dish-name token "
+            "matching/ranking (prioritizing all-token matches before partial matches without "
+            "unrelated fallback), and independent backend safety checks."
         ),
     )
     async def search_dishes(
