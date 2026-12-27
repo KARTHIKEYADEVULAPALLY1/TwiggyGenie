@@ -7,6 +7,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from difflib import get_close_matches
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -64,13 +65,55 @@ _CUISINE_KEYWORDS = (
 _TYPO_MAP = {
     "birayani": "biryani",
     "briyani": "biryani",
+    "biryni": "biryani",
     "muttonn": "mutton",
 }
+_PROTECTED_TOKENS = {"veg", "jain", "egg", "fish", "pork", "beef", "no", "not"}
+_SEARCH_VOCAB = (
+    "biryani",
+    "mutton",
+    "chicken",
+    "paneer",
+    "prawn",
+    "curry",
+    "fried",
+    "rice",
+    "dosa",
+    "idli",
+    "fish",
+    "fry",
+    "masala",
+    "south indian",
+    "north indian",
+    "chinese",
+    "desserts",
+    "dessert",
+    "street food",
+    "seafood",
+    "healthy",
+    "italian",
+    "mughlai",
+    "fast food",
+    "cafe",
+)
+_SINGLE_SEARCH_WORDS = tuple(
+    {w for phrase in _SEARCH_VOCAB for w in phrase.split() if " " not in phrase}
+)
+
+
+def _autocorrect_token(token: str) -> str:
+    if token in _TYPO_MAP:
+        return _TYPO_MAP[token]
+    if len(token) < 4 or token in _PROTECTED_TOKENS:
+        return token
+    matches = get_close_matches(token, _SINGLE_SEARCH_WORDS, n=1, cutoff=0.78)
+    return matches[0] if matches else token
 
 
 def _normalize_search_query(text: str) -> str:
     tokens = re.findall(r"[a-z0-9]+", text.lower())
-    return " ".join(_TYPO_MAP.get(t, t) for t in tokens)
+    corrected = [_autocorrect_token(t) for t in tokens]
+    return " ".join(corrected)
 
 
 @dataclass(frozen=True)
