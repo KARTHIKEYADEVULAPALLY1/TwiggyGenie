@@ -35,7 +35,7 @@ async def test_pg_mcp_streamable_http_end_to_end() -> None:
             assert factory is not None
             r_recs, d_recs, _ = load_and_validate_datasets()
             async with factory() as session:
-                await seed_database(session, r_recs, d_recs)
+                await seed_database(session)
 
             async with AsyncClient(
                 transport=ASGITransport(app=app),
